@@ -1,4 +1,8 @@
 {
+  "branding": {
+    "title": "BCU Games Academy",
+    "logo": "icons/bcu-games-academy.svg"
+  },
   "games": [
     {"name": "Space Shooter", "exe": "games/SpaceShooter/SpaceShooter.exe", "icon": "icons/space-shooter.png"},
     {"name": "Platform Adventure", "exe": "games/PlatformAdventure/PlatformAdventure.exe", "icon": "icons/platform-adventure.png"}
