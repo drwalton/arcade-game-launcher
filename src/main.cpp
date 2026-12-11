@@ -18,6 +18,12 @@ struct Game {
 	SDL_Texture* icon = nullptr;
 };
 
+struct ControllerInput {
+	SDL_JoystickID id;
+	SDL_Joystick* joystick;
+	bool button8Down = false;
+};
+
 struct Branding {
 	std::string title;
 	fs::path logoPath;
@@ -106,6 +112,18 @@ static HWND gameWindow(DWORD pid) {
 	EnumWindows(findWindow, reinterpret_cast<LPARAM>(&search));
 	return search.found;
 }
+static bool requestGameClose(DWORD pid) {
+	HWND target = gameWindow(pid);
+	if (!target) {
+		SDL_Log("Cannot close game: no visible game window found");
+		return false;
+	}
+	if (!PostMessageW(target, WM_CLOSE, 0, 0)) {
+		SDL_Log("Cannot send close request to game window (Windows error %lu)", GetLastError());
+		return false;
+	}
+	return true;
+}
 static void focusWindow(HWND hwnd) {
 	if (!hwnd) return;
 	ShowWindow(hwnd, SW_RESTORE);
@@ -139,9 +157,9 @@ int main(int, char**) {
 		const auto catalogueJson = nlohmann::json::parse(catalogueInput);
 		auto branding = loadBranding(catalogueJson, catalogue);
 		auto games = loadGames(catalogue);
+		SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
 		if (!TTF_Init()) throw std::runtime_error(SDL_GetError());
-		SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 		SDL_Window* window = SDL_CreateWindow("Arcade Launcher", 1280, 720, SDL_WINDOW_FULLSCREEN);
 		if (!window) throw std::runtime_error(SDL_GetError());
 		SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
@@ -158,13 +176,28 @@ int main(int, char**) {
 			if (!g.icon) SDL_Log("Icon missing for %s: %s", g.name.c_str(), SDL_GetError());
 		}
 		std::vector<SDL_Gamepad*> pads;
+		std::vector<ControllerInput> controllers;
+		constexpr int windowsButton8Index = 7;
 		auto openPad = [&](SDL_JoystickID id) {
 			if (!SDL_IsGamepad(id)) return;
 			if (SDL_Gamepad* pad = SDL_OpenGamepad(id)) pads.push_back(pad);
 			};
+		auto openController = [&](SDL_JoystickID id) {
+			if (std::any_of(controllers.begin(), controllers.end(),
+				[id](const ControllerInput& input) { return input.id == id; })) return;
+			SDL_Joystick* joystick = SDL_OpenJoystick(id);
+			if (!joystick) {
+				SDL_Log("Could not open controller input: %s", SDL_GetError());
+				return;
+			}
+			controllers.push_back({ id, joystick, false });
+		};
 		int count = 0;
-		SDL_JoystickID* ids = SDL_GetGamepads(&count);
-		for (int i = 0; i < count; ++i) openPad(ids[i]);
+		SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+		for (int i = 0; i < count; ++i) {
+			openPad(ids[i]);
+			openController(ids[i]);
+		}
 		SDL_free(ids);
 
 		Process game;
@@ -196,11 +229,24 @@ int main(int, char**) {
 			SDL_Event e;
 			while (SDL_PollEvent(&e)) {
 				if (e.type == SDL_EVENT_QUIT) active = false;
-				if (e.type == SDL_EVENT_GAMEPAD_ADDED) openPad(e.gdevice.which);
+				if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+					openPad(e.gdevice.which);
+					openController(e.gdevice.which);
+				}
 				if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
 					for (auto it = pads.begin(); it != pads.end();) {
 						if (SDL_GetGamepadID(*it) == e.gdevice.which) {
 							SDL_CloseGamepad(*it); it = pads.erase(it);
+						}
+						else ++it;
+					}
+				}
+				if (e.type == SDL_EVENT_JOYSTICK_ADDED) openController(e.jdevice.which);
+				if (e.type == SDL_EVENT_JOYSTICK_REMOVED) {
+					for (auto it = controllers.begin(); it != controllers.end();) {
+						if (it->id == e.jdevice.which) {
+							SDL_CloseJoystick(it->joystick);
+							it = controllers.erase(it);
 						}
 						else ++it;
 					}
@@ -219,6 +265,12 @@ int main(int, char**) {
 				}
 			}
 			Uint64 now = SDL_GetTicks();
+			for (auto& controller : controllers) {
+				const bool button8Down = SDL_GetNumJoystickButtons(controller.joystick) > windowsButton8Index &&
+					SDL_GetJoystickButton(controller.joystick, windowsButton8Index);
+				if (gameRunning && button8Down && !controller.button8Down) requestGameClose(game.pid);
+				controller.button8Down = button8Down;
+			}
 			if (gameRunning) {
 				if (!game.running()) {
 					game.close(); gameRunning = false;
@@ -306,7 +358,7 @@ int main(int, char**) {
 					fill(renderer, trackX, thumbY, 8, thumbHeight, { 120,170,220,255 });
 				}
 				const std::string footer = status.empty() ?
-					"D-pad / Stick: Select    A: Launch    Esc: Quit" : status;
+					"Stick: Select    A: Launch" : status;
 				int footerWidth = 0, footerHeight = 0;
 				if (font) TTF_GetStringSize(font, footer.c_str(), 0, &footerWidth, &footerHeight);
 				drawText(renderer, font, footer, (w - footerWidth) / 2.0f,
@@ -317,6 +369,7 @@ int main(int, char**) {
 		}
 		// Deliberately do not terminate a running game when the launcher exits.
 		for (auto* pad : pads) SDL_CloseGamepad(pad);
+		for (auto& controller : controllers) SDL_CloseJoystick(controller.joystick);
 		for (auto& g : games) if (g.icon) SDL_DestroyTexture(g.icon);
 		if (branding.logo) SDL_DestroyTexture(branding.logo);
 		if (font) TTF_CloseFont(font);
