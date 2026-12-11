@@ -16,11 +16,11 @@ cmake --build build --config Release
 
 Copy `font.ttf` (a font you are licensed to distribute) beside the built `ArcadeLauncher.exe`. Copy `icons/` and `games/` folders beside the executable and edit the copied `games.json` as required. The build automatically copies the example `games.json`, but not icons or games.
 
-Run `ArcadeLauncher.exe`. Use keyboard arrows / gamepad D-pad / left stick to navigate, Return / gamepad south (A on Xbox) to launch, and Escape to quit the menu.
+Run `ArcadeLauncher.exe`. It is built as a Windows GUI application, so it does not open a console window. Use keyboard arrows / gamepad D-pad / left stick to navigate, Return / gamepad south (A on Xbox) to launch, and Escape to quit the menu. The launcher hides while a game's window is foreground and restores focus to its menu when the launched process exits.
 
 ## Important limitations
-- This is an initial prototype, not a hardened public kiosk. It has not been compiled or tested on Windows here.
-- `SetForegroundWindow` can be denied by Windows. Launchers, elevated processes, splash windows, and child-process games need additional handling.
+- This is an initial prototype, not a hardened public kiosk.
+- `SetForegroundWindow` can be denied by Windows. Launchers, elevated processes, splash windows, and child-process games may prevent focus from returning as expected.
 - The current implementation only tracks the initial launched process. If it exits after spawning a different game process, the menu may return early.
 - A game that never creates a visible window leaves the launcher visible. A game that remains running but loses focus after the initial ten seconds will not automatically be re-focused.
 - Windows or Steam Input desktop controller mappings must be disabled separately.
